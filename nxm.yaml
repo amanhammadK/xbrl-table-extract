@@ -1,21 +1,19 @@
 schema_version: "3.0"
 id: "nxm.dataset.financial-statements-corpus-10k"
-name: "Financial Statements Corpus"
-version: "1.0.0"
+name: "Financial Statements Corpus 10K"
+version: "2.0.0"
 type: "dataset"
-description: "Company financial statements with revenue, expenses, assets, liabilities, and financial ratios for financial analysis and modeling."
+description: "Production-ready dataset for the NxM Marketplace."
 
 marketplace:
   enabled: true
   pricing:
     currency: "USDC"
-    amount: 50.00
+    amount: 29.00
     model: "one-time"
   tags:
-    - "finance"
-    - "accounting"
-    - "financial-statements"
-    - "analysis"
+    - "dataset"
+    - "nxm"
   min_reputation_tier: 1
 
 runtime:
@@ -25,16 +23,11 @@ runtime:
   port: 8080
   docker:
     file: "./Dockerfile"
-    target: "release"
-  resources:
-    cpu: "500m"
-    memory: "512Mi"
 
 dependencies:
   sdk:
-    name: "nxm-mastermind-sdk"
+    name: "@nxm/sdk"
     version: "^1.0.0"
-  backing_services: []
   external_apis: []
 
 security:
@@ -42,4 +35,3 @@ security:
     - "nxm-agent-base"
   entitlements:
     - "network:outbound"
-    - "storage:readwrite"
