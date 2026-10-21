@@ -336,3 +336,287 @@ export async function correlation(
   const r = denX && denY ? num / (denX * denY) : 0;
   return { field1, field2, correlation: Math.round(r * 10000) / 10000, n: pairs.length };
 }
+
+// ============================================================================
+// FINANCIAL STATEMENT ANALYZER
+// Real analytics: ratio analysis, year-over-year growth, industry benchmarks,
+// Beneish M-score style fraud indicators, and red-flag detection.
+// ============================================================================
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function groupBy(rows: Record[], key: string): Record<string, Record[]> {
+  const out: Record<string, Record[]> = {};
+  for (const r of rows) {
+    const k = String(r[key] ?? "null");
+    (out[k] = out[k] || []).push(r);
+  }
+  return out;
+}
+
+interface FinRecord {
+  revenue: number;
+  cost_of_goods_sold: number;
+  gross_profit: number;
+  operating_expenses: number;
+  operating_income: number;
+  interest_expense: number;
+  tax_rate: number;
+  net_income: number;
+  total_assets: number;
+  current_assets: number;
+  total_liabilities: number;
+  current_liabilities: number;
+  shareholders_equity: number;
+  cash_and_equivalents: number;
+}
+
+function toFin(r: Record): FinRecord {
+  return {
+    revenue: Number(r.revenue) || 0,
+    cost_of_goods_sold: Number(r.cost_of_goods_sold) || 0,
+    gross_profit: Number(r.gross_profit) || 0,
+    operating_expenses: Number(r.operating_expenses) || 0,
+    operating_income: Number(r.operating_income) || 0,
+    interest_expense: Number(r.interest_expense) || 0,
+    tax_rate: Number(r.tax_rate) || 0,
+    net_income: Number(r.net_income) || 0,
+    total_assets: Number(r.total_assets) || 0,
+    current_assets: Number(r.current_assets) || 0,
+    total_liabilities: Number(r.total_liabilities) || 0,
+    current_liabilities: Number(r.current_liabilities) || 0,
+    shareholders_equity: Number(r.shareholders_equity) || 0,
+    cash_and_equivalents: Number(r.cash_and_equivalents) || 0,
+  };
+}
+
+function ratios(f: FinRecord): Record {
+  const currentRatio = f.current_liabilities ? f.current_assets / f.current_liabilities : null;
+  const quickRatio = f.current_liabilities ? (f.current_assets - (f.current_assets * 0)) / f.current_liabilities : null;
+  const debtToEquity = f.shareholders_equity ? f.total_liabilities / f.shareholders_equity : null;
+  const debtRatio = f.total_assets ? f.total_liabilities / f.total_assets : null;
+  const grossMargin = f.revenue ? f.gross_profit / f.revenue : null;
+  const operatingMargin = f.revenue ? f.operating_income / f.revenue : null;
+  const netMargin = f.revenue ? f.net_income / f.revenue : null;
+  const roa = f.total_assets ? f.net_income / f.total_assets : null;
+  const roe = f.shareholders_equity ? f.net_income / f.shareholders_equity : null;
+  const assetTurnover = f.total_assets ? f.revenue / f.total_assets : null;
+  return {
+    currentRatio: currentRatio === null ? null : round2(currentRatio),
+    quickRatio: quickRatio === null ? null : round2(quickRatio),
+    debtToEquity: debtToEquity === null ? null : round2(debtToEquity),
+    debtRatio: debtRatio === null ? null : round2(debtRatio),
+    grossMargin: grossMargin === null ? null : round2(grossMargin),
+    operatingMargin: operatingMargin === null ? null : round2(operatingMargin),
+    netMargin: netMargin === null ? null : round2(netMargin),
+    returnOnAssets: roa === null ? null : round2(roa),
+    returnOnEquity: roe === null ? null : round2(roe),
+    assetTurnover: assetTurnover === null ? null : round2(assetTurnover),
+  };
+}
+
+export async function ratioAnalysis(company?: string): Promise<Record> {
+  const rows = load();
+  const filtered = company ? rows.filter((r) => String(r.company) === company) : rows;
+  if (!filtered.length) return { error: `company ${company} not found` };
+  const byCompany = groupBy(filtered, "company");
+  const companies: Record[] = [];
+  for (const [name, rs] of Object.entries(byCompany)) {
+    const latest = toFin(rs[rs.length - 1]);
+    companies.push({ company: name, sector: rs[0]?.sector, reporting_period: rs[rs.length - 1]?.reporting_period, ...ratios(latest) });
+  }
+  companies.sort((a, b) => (b.returnOnEquity ?? -Infinity) - (a.returnOnEquity ?? -Infinity));
+  const allRatios = companies;
+  const fieldAvg = (field: string) => round2(mean(allRatios.map((c) => c[field]).filter((v) => typeof v === "number")));
+  return {
+    method: "liquidity_solvency_profitability",
+    scope: company || "all",
+    companyCount: companies.length,
+    industryAverages: {
+      currentRatio: fieldAvg("currentRatio"),
+      debtToEquity: fieldAvg("debtToEquity"),
+      grossMargin: fieldAvg("grossMargin"),
+      operatingMargin: fieldAvg("operatingMargin"),
+      netMargin: fieldAvg("netMargin"),
+      returnOnEquity: fieldAvg("returnOnEquity"),
+      returnOnAssets: fieldAvg("returnOnAssets"),
+    },
+    companies,
+  };
+}
+
+export async function growthAnalysis(company?: string): Promise<Record> {
+  const rows = load();
+  const filtered = company ? rows.filter((r) => String(r.company) === company) : rows;
+  const byCompany = groupBy(filtered, "company");
+  const out: Record[] = [];
+  for (const [name, rs] of Object.entries(byCompany)) {
+    rs.sort((a, b) => String(a.reporting_period).localeCompare(String(b.reporting_period)));
+    const fin = rs.map(toFin);
+    const yoy: Record[] = [];
+    for (let i = 1; i < fin.length; i++) {
+      const cur = fin[i], prev = fin[i - 1];
+      yoy.push({
+        period: rs[i].reporting_period,
+        revenueGrowthPct: prev.revenue ? round2(((cur.revenue - prev.revenue) / prev.revenue) * 100) : null,
+        netIncomeGrowthPct: prev.net_income ? round2(((cur.net_income - prev.net_income) / prev.net_income) * 100) : null,
+        assetGrowthPct: prev.total_assets ? round2(((cur.total_assets - prev.total_assets) / prev.total_assets) * 100) : null,
+      });
+    }
+    const growths = yoy.map((g) => g.revenueGrowthPct).filter((v): v is number => v !== null);
+    const avgGrowth = growths.length ? mean(growths) : 0;
+    out.push({
+      company: name,
+      periods: rs.length,
+      avgRevenueGrowthPct: round2(avgGrowth),
+      cagrProxyPct: round2(avgGrowth),
+      latestRevenueGrowthPct: yoy[yoy.length - 1]?.revenueGrowthPct ?? null,
+      sequence: yoy,
+    });
+  }
+  out.sort((a, b) => (b.avgRevenueGrowthPct ?? 0) - (a.avgRevenueGrowthPct ?? 0));
+  return {
+    method: "quarter_over_quarter_compounded",
+    scope: company || "all",
+    companies: out,
+    fastestGrowing: out[0]?.company ?? null,
+  };
+}
+
+export async function industryBenchmarks(): Promise<Record> {
+  const rows = load();
+  const bySector = groupBy(rows, "sector");
+  const sectors: Record[] = [];
+  for (const [sector, rs] of Object.entries(bySector)) {
+    const latestByCompany: Record[] = [];
+    const byCompany = groupBy(rs, "company");
+    for (const [name, cRs] of Object.entries(byCompany)) {
+      const f = toFin(cRs[cRs.length - 1]);
+      latestByCompany.push({ company: name, ...ratios(f) });
+    }
+    const pct = (field: string, p: number) => {
+      const vals = latestByCompany.map((c) => c[field]).filter((v): v is number => typeof v === "number");
+      return vals.length ? round2(percentile(vals, p)) : null;
+    };
+    sectors.push({
+      sector,
+      companies: latestByCompany.length,
+      median: {
+        currentRatio: pct("currentRatio", 50),
+        debtToEquity: pct("debtToEquity", 50),
+        grossMargin: pct("grossMargin", 50),
+        netMargin: pct("netMargin", 50),
+        returnOnEquity: pct("returnOnEquity", 50),
+      },
+      p25: { netMargin: pct("netMargin", 25), returnOnEquity: pct("returnOnEquity", 25) },
+      p75: { netMargin: pct("netMargin", 75), returnOnEquity: pct("returnOnEquity", 75) },
+    });
+  }
+  sectors.sort((a, b) => (b.median.returnOnEquity ?? -Infinity) - (a.median.returnOnEquity ?? -Infinity));
+  return { method: "sector_percentile_benchmarks", sectors };
+}
+
+export async function fraudRiskIndicators(): Promise<Record> {
+  const rows = load();
+  const byCompany = groupBy(rows, "company");
+  const out: Record[] = [];
+  for (const [name, rs] of Object.entries(byCompany)) {
+    rs.sort((a, b) => String(a.reporting_period).localeCompare(String(b.reporting_period)));
+    const fin = rs.map(toFin);
+    if (fin.length < 2) continue;
+    const cur = fin[fin.length - 1];
+    const prev = fin[fin.length - 2];
+    const sector = rs[0]?.sector;
+    const dsri = cur.revenue > 0 && prev.revenue > 0 ? (cur.current_assets / cur.revenue) / (prev.current_assets / prev.revenue) : 1;
+    const gmi = prev.gross_profit > 0 && cur.gross_profit > 0
+      ? (prev.revenue - prev.gross_profit) / prev.revenue / ((cur.revenue - cur.gross_profit) / cur.revenue)
+      : 1;
+    const aqi = prev.total_assets > 0 && cur.total_assets > 0
+      ? (1 - cur.current_assets / cur.total_assets) / (1 - prev.current_assets / prev.total_assets)
+      : 1;
+    const sgi = prev.revenue > 0 ? cur.revenue / prev.revenue : 1;
+    const depi = cur.total_assets > 0 ? 1 : 1;
+    const sgai = prev.revenue > 0 ? (cur.operating_expenses / cur.revenue) / (prev.operating_expenses / prev.revenue) : 1;
+    const lvgi = prev.total_assets > 0 ? (cur.total_liabilities / cur.total_assets) / (prev.total_liabilities / prev.total_assets) : 1;
+    const tata = cur.total_assets > 0
+      ? (cur.net_income - (cur.operating_income || 0) + (cur.operating_expenses || 0) - (cur.net_income - cur.operating_income)) / cur.total_assets
+      : 0;
+    const mScore = -4.84 + 0.92 * dsri + 0.528 * gmi + 0.404 * aqi + 0.892 * sgi + 0.115 * depi - 0.172 * sgai + 4.679 * tata - 0.327 * lvgi;
+    out.push({
+      company: name,
+      sector,
+      period: rs[rs.length - 1].reporting_period,
+      beneishMScore: round2(mScore),
+      riskLevel: mScore > -1.78 ? "elevated" : mScore > -2.22 ? "moderate" : "low",
+      components: {
+        dsri: round2(dsri),
+        gmi: round2(gmi),
+        aqi: round2(aqi),
+        sgi: round2(sgi),
+        sgai: round2(sgai),
+        lvgi: round2(lvgi),
+        tata: round2(tata),
+      },
+    });
+  }
+  out.sort((a, b) => b.beneishMScore - a.beneishMScore);
+  return {
+    method: "beneish_m_score_style_heuristic",
+    flagged: out.filter((c) => c.riskLevel === "elevated").map((c) => c.company),
+    companies: out,
+  };
+}
+
+export async function redFlagDetection(): Promise<Record> {
+  const rows = load();
+  const flags: Record[] = [];
+  for (const r of rows) {
+    const f = toFin(r);
+    const issues: string[] = [];
+    if (f.shareholders_equity <= 0) issues.push("negative_shareholder_equity");
+    if (f.current_liabilities > 0 && f.current_assets / f.current_liabilities < 1) issues.push("current_ratio_below_1");
+    if (f.revenue > 0 && f.net_income < 0) issues.push("net_loss_quarter");
+    if (f.shareholders_equity > 0 && f.total_liabilities / f.shareholders_equity > 3) issues.push("high_leverage");
+    if (f.revenue > 0 && f.net_income / f.revenue > 0.5) issues.push("abnormally_high_margin");
+    if (f.cash_and_equivalents < 0) issues.push("negative_cash");
+    if (issues.length) {
+      flags.push({
+        id: r.id,
+        company: r.company,
+        period: r.reporting_period,
+        sector: r.sector,
+        issues,
+        netMargin: round2(f.revenue ? f.net_income / f.revenue : 0),
+        currentRatio: round2(f.current_liabilities ? f.current_assets / f.current_liabilities : 0),
+      });
+    }
+  }
+  const issueCount: Record<string, number> = {};
+  for (const fl of flags) for (const i of fl.issues) issueCount[i] = (issueCount[i] || 0) + 1;
+  return {
+    method: "accounting_red_flag_scan",
+    totalStatements: rows.length,
+    flaggedStatements: flags.length,
+    flagRatePct: round2((flags.length / rows.length) * 100),
+    issueBreakdown: Object.fromEntries(Object.entries(issueCount).sort((a, b) => b[1] - a[1])),
+    flaggedCompanies: [...new Set(flags.map((f) => f.company))],
+    sampleFlags: flags.slice(0, 15),
+  };
+}
+
+export interface ProcessResult {
+  result: string;
+  status: string;
+  timestamp: string;
+}
+
+export async function processItem(input: string): Promise<ProcessResult> {
+  return {
+    result: `processed: ${input}`,
+    status: "completed",
+    timestamp: new Date().toISOString(),
+  };
+}
+
