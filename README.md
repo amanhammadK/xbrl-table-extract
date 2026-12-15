@@ -1,329 +1,153 @@
-# Financial Statements Corpus 10k
+# xbrl-table-extract
 
-[![TypeScript](https://img.shields.io/badge/typescript-5.0+-3178C6.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![Pandas](https://img.shields.io/badge/pandas-2.0+-150458.svg?style=for-the-badge&logo=pandas&logoColor=white)](https://pandas.pydata.org/)
-[![License](https://img.shields.io/badge/license-commercial-FF6B6B.svg?style=for-the-badge)](LICENSE)
+Pure-Python HTML/iXBRL and Markdown financial statement table extractor and accounting-identity auditor.
 
-> Financial statements dataset with 10k+ quarterly records covering ratio analysis, growth trends, industry benchmarks, Benish M-Score fraud detection, and red flag analysis.
+`xbrl-table-extract` (package `fin_table_check`, CLI `fin-table-check`) parses structured tables from SEC filings, inline XBRL documents, and Markdown reports using only the Python 3.10+ standard library. All numeric parsing and accounting verification runs on `decimal.Decimal` without binary floating-point rounding drift.
 
----
+## What It Does
 
-## Overview
-
-Financial Statements Corpus 10k is a comprehensive financial analytics platform built on a curated dataset of 10,000+ quarterly corporate financial statements. It provides ratio analysis, year-over-year growth tracking, industry benchmarking, fraud risk scoring (Benish M-Score), and red flag detection -- all accessible through a TypeScript core API.
-
-### Key Features
-
-- **10k+ Financial Records** -- Quarterly statements across multiple sectors
-- **Ratio Analysis** -- 10+ financial ratios (margins, ROE, D/E, liquidity)
-- **Growth Analysis** -- Sequential period-over-period growth tracking
-- **Industry Benchmarks** -- Sector-level comparative metrics
-- **Benish M-Score** -- Earnings manipulation detection (8 components)
-- **Red Flag Detection** -- Automated financial distress indicators
-- **MCP Server** -- Tool-based access for AI agent workflows
-- **Query Engine** -- Filter, sort, and paginate across all records
-
----
+- Parses HTML tables (including multi-row `<thead>` headers, `colspan`/`rowspan` expansion, split EDGAR currency/parenthesis columns, and `<ix:nonFraction>` tags) and Markdown pipe tables.
+- Normalizes parenthetical negatives (`(1,234)` -> `-1234`), scale suffixes (`K`, `M`, `B`, `T`), table-level unit captions (`(in millions)`, `(in thousands)`), percentages, dashes, and currency codes (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `CHF`, `CNY`, `INR`).
+- Classifies statements (`balance_sheet`, `income_statement`, `cash_flow`) and maps line items and XBRL tags (`us-gaap:*`) to canonical accounting keys.
+- Verifies accounting identities:
+  - Balance sheet: `Total Assets == Total Liabilities + Total Equity`, `Current + Non-Current == Total`, and `Total Liabilities & Equity == Total Assets`.
+  - Income statement: `Gross Profit == Revenue - Cost of Revenue`, `Operating Income == Gross Profit - Operating Expenses`, `Net Income == Income Before Tax - Income Tax Expense`.
+  - Cash flow statement: `Net Change in Cash == Operating + Investing + Financing (+ FX Effect)`, `Ending Cash == Beginning Cash + Net Change in Cash`.
+  - Generic additive subtotals and cross-table cash tie-outs between Balance Sheet and Cash Flow Statement.
+- Computes chronological YoY/QoQ growth rates (handling reverse-chronological filing columns such as `2024 | 2023`), key financial ratios (current ratio, quick ratio, debt-to-equity, gross/operating/net margins, ROA, ROE, free cash flow, OCF/net income), and flags ratio or accounting anomalies.
+- Exports clean JSON, CSV (long or wide layout), and ASCII tables.
 
 ## Architecture
 
+```text
+HTML / iXBRL / Markdown
+          |
+          v
++-------------------+     colspan/rowspan grid, EDGAR column merge,
+|     parser.py     | --> ix:nonFraction metadata, Markdown pipe tables
++-------------------+
+          |
+          v
++-------------------+     Decimal normalization, parenthetical negatives,
+|   normalizer.py   | --> currencies, K/M/B suffixes, scale captions
++-------------------+
+          |
+          v
++-------------------+     us-gaap concept + label regex mapping,
+|   classifier.py   | --> balance_sheet / income_statement / cash_flow
++-------------------+
+          |
+          v
++-------------------+     accounting identities, subtotal sums,
+|    auditor.py     | --> YoY/QoQ growth, ratios, anomaly detection
++-------------------+
+          |
+          v
++-------------------+
+|    exporter.py    | --> JSON / CSV (long & wide) / ASCII text CLI
++-------------------+
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                     Client Applications                           │
-│                  (API / MCP / Data Analysis)                      │
-└───────────────────────────┬──────────────────────────────────────┘
-                            │
-┌───────────────────────────▼──────────────────────────────────────┐
-│                     MCP Server (stdio)                            │
-│                   src/mcpServer.ts                                │
-└───────────────────────────┬──────────────────────────────────────┘
-                            │
-┌───────────────────────────▼──────────────────────────────────────┐
-│             Financial Analytics Engine (src/core.ts)              │
-│                                                                   │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Data Layer                                                 │  │
-│  │  ├── JSON Dataset (10k+ quarterly records)                  │  │
-│  │  ├── Query Engine (filter, sort, paginate)                  │  │
-│  │  └── Statistics (numeric + categorical)                     │  │
-│  └────────────────────────────────────────────────────────────┘  │
-│                                                                   │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Analytics Modules                                          │  │
-│  │  ├── Ratio Analysis (10+ financial ratios)                  │  │
-│  │  ├── YoY Growth (sequential period-over-period)            │  │
-│  │  ├── Industry Benchmarks (sector-level comparison)         │  │
-│  │  ├── Fraud Risk Indicators (Benish M-Score)                │  │
-│  │  └── Red Flag Detection (distress indicators)              │  │
-│  └────────────────────────────────────────────────────────────┘  │
-└──────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Dataset Schema
-
-| Field | Type | Description |
-|---|---|---|
-| `company` | string | Company name |
-| `sector` | string | Industry sector |
-| `reporting_period` | string | Quarter (e.g., "Q1 2024") |
-| `report_date` | string | Report date |
-| `revenue` | number | Total revenue |
-| `cost_of_goods_sold` | number | COGS |
-| `gross_profit` | number | Revenue - COGS |
-| `operating_expenses` | number | Total OpEx |
-| `operating_income` | number | Gross profit - OpEx |
-| `net_income` | number | Bottom-line profit |
-| `total_assets` | number | Total assets |
-| `total_liabilities` | number | Total liabilities |
-| `shareholders_equity` | number | Book value |
-| `current_assets` | number | Short-term assets |
-| `current_liabilities` | number | Short-term obligations |
-| `interest_expense` | number | Interest payments |
-| `debt_to_equity` | number | Leverage ratio |
-| `current_ratio` | number | Liquidity ratio |
-
----
 
 ## Installation
 
-### From Source
+Requires Python 3.10 or newer. No third-party runtime dependencies.
 
 ```bash
-git clone https://github.com/amanhammadK/financial-statements-corpus-10k.git
-cd financial-statements-corpus-10k
-
-# TypeScript
-npm install
-
-# Python
-python -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install git+https://github.com/amanhammadK/xbrl-table-extract.git
 ```
 
-### Docker
+For local development with linting and tests:
 
 ```bash
-docker build -t financial-statements-corpus:latest .
-docker run -p 8080:8080 financial-statements-corpus:latest
+git clone https://github.com/amanhammadK/xbrl-table-extract.git
+cd xbrl-table-extract
+pip install -e ".[dev]"
 ```
 
----
+## CLI Usage
 
-## Quick Start
-
-### TypeScript API
-
-```typescript
-import { ratioAnalysis, yoyGrowth, industryBenchmarks, fraudRiskIndicators } from "./src/core";
-
-// Ratio analysis for a specific company
-const ratios = await ratioAnalysis({ company: "Acme Corp" });
-
-// Year-over-year growth analysis
-const growth = await yoyGrowth();
-console.log(growth.fastestGrowingRevenue);
-
-// Industry benchmarks
-const benchmarks = await industryBenchmarks();
-console.log(benchmarks.mostProfitableSector);
-
-// Fraud risk scoring
-const fraud = await fraudRiskIndicators();
-console.log(fraud.flaggedAsManipulators);
-```
-
-### CLI
+### Audit a filing for accounting-identity and ratio anomalies
 
 ```bash
-npm start
+fin-table-check audit filing_10k.html --tolerance 1
 ```
 
----
+Sample output:
 
-## API Reference
+```text
+Audit Result: PASS (filing_10k.html)
+Summary: 3 table(s), 18/18 checks passed, 18 ratio(s), 0 error(s), 0 warning(s)
 
-### `ratioAnalysis(params?)`
+Accounting Identity & Subtotal Checks:
+Status | Period | Category         | Check                                            | Expected | Actual | Diff
+-------+--------+------------------+--------------------------------------------------+----------+--------+-----
+PASS   | 2024   | balance_sheet    | Total Assets == Total Liabilities + Total Equity |     3000 |   3000 |    0
+PASS   | 2024   | income_statement | Gross Profit == Revenue - Cost of Revenue        |     1200 |   1200 |    0
+PASS   | 2024   | cash_flow        | Ending Cash == Beginning Cash + Net Change       |      700 |    700 |    0
 
-Compute financial ratios for all records or a specific company.
-
-| Parameter | Type | Description |
-|---|---|---|
-| `params.company` | `string?` | Filter by company name |
-| `params.sector` | `string?` | Filter by sector |
-
-**Returns:**
-
-```typescript
-{
-  method: string;
-  count: number;
-  records: Array<{
-    company: string;
-    sector: string;
-    reporting_period: string;
-    revenue: number;
-    ratios: {
-      grossMarginPct: number;
-      operatingMarginPct: number;
-      netMarginPct: number;
-      roaPct: number;
-      roePct: number;
-      debtToEquity: number;
-      currentRatio: number;
-      interestCoverage: number;
-      assetTurnover: number;
-      equityMultiplier: number;
-    };
-  }>;
-}
+Key Financial Ratios:
+Period | Ratio            |   Value | Formula
+-------+------------------+---------+----------------------------------------------------
+FY2024 | current_ratio    |      2x | total_current_assets / total_current_liabilities
+FY2024 | debt_to_equity   | 0.7333x | total_debt / total_equity
+FY2024 | gross_margin     |     60% | gross_profit / revenue
+FY2024 | operating_margin |     25% | operating_income / revenue
 ```
 
-### `yoyGrowth()`
-
-Sequential period-over-period growth analysis per company.
-
-**Returns:**
-
-```typescript
-{
-  method: string;
-  companies: number;
-  fastestGrowingRevenue: Array<{
-    company: string;
-    avgQuarterlyRevenueGrowthPct: number;
-    revenueGrowthTrend: "accelerating" | "stable" | "decelerating";
-    periods: Array<{
-      period: string;
-      revenue: number;
-      revenueGrowthPct: number;
-      netIncomeGrowthPct: number;
-    }>;
-  }>;
-  market: {
-    avgRevenueGrowthPct: number;
-    medianRevenueGrowthPct: number;
-  };
-}
-```
-
-### `industryBenchmarks()`
-
-Sector-level comparative metrics.
-
-### `fraudRiskIndicators()`
-
-Benish M-Score calculation for earnings manipulation detection.
-
-**Returns:**
-
-```typescript
-{
-  method: string;
-  companiesScored: number;
-  flaggedAsManipulators: number;
-  flaggedSharePct: number;
-  highestRisk: Array<{
-    company: string;
-    benishStyleMScore: number;
-    interpretation: "likely_manipulator" | "non_manipulator";
-    components: {
-      salesGrowthIndex: number;
-      grossMarginIndex: number;
-      leverageIndex: number;
-      totalAccrualsToAssets: number;
-    };
-  }>;
-}
-```
-
-### `redFlagDetection()`
-
-Automated financial distress indicators.
-
-| Flag | Condition |
-|---|---|
-| `debt_to_equity_above_3` | D/E > 3.0 |
-| `current_ratio_below_1` | CR < 1.0 |
-| `interest_coverage_below_1.5` | ICR < 1.5 |
-| `net_loss` | Revenue > 0, Net Income < 0 |
-| `roa_below_-5pct` | ROA < -5% |
-| `excess_liquidity_suspicious` | CR > 4.0 |
-
-### `query(filters, limit, offset, sortBy?, sortDir?)`
-
-General-purpose record querying.
-
-### `stats(fields?)`
-
-Descriptive statistics for numeric and categorical fields.
-
----
-
-## Fraud Detection: Benish M-Score
-
-The Benish M-Score model detects potential earnings manipulation:
-
-```
-M = -4.84 + 0.92(Sales Growth Index)
-         + 0.528(Gross Margin Index)
-         + 4.679(Leverage Index)
-         + 4.355(Accruals to Assets)
-```
-
-| M-Score Range | Interpretation |
-|---|---|
-| M > -1.78 | Likely manipulator |
-| M <= -1.78 | Non-manipulator |
-
----
-
-## Testing
+### Extract normalized tables to CSV or JSON
 
 ```bash
-npm test
-pytest tests/ -v
+fin-table-check extract filing_10k.html --format csv --csv-layout wide -o statements.csv
+fin-table-check extract report.md --format json --apply-scale
+cat report.md | fin-table-check extract - --format text
 ```
 
----
+### Compute ratios or YoY/QoQ growth directly
 
-## Project Structure
-
-```
-financial-statements-corpus-10k/
-├── src/
-│   ├── core.ts              # Analytics engine (403 lines)
-│   ├── index.ts             # Entry point
-│   ├── mcpServer.ts         # MCP server
-│   └── validation.ts        # Input validation
-├── data/
-│   └── dataset.json         # 10k+ financial records
-├── scripts/                 # Data generation scripts
-├── tests/                   # Test suite
-├── requirements.txt
-├── Dockerfile
-└── README.md
+```bash
+fin-table-check ratios filing_10k.html --format csv
+fin-table-check growth filing_10k.html --format text
 ```
 
----
+## Subcommands and Flags
 
-## Contributing
+| Subcommand | Description | Key Flags |
+| --- | --- | --- |
+| `extract <source>` | Parse and normalize tables to JSON, CSV, or ASCII text | `--format {json,csv,text}`, `--csv-layout {long,wide}`, `--input-format {auto,html,markdown}`, `--apply-scale`, `-o/--output` |
+| `audit <source>` | Verify accounting identities, subtotals, ratios, and anomalies | `--format {text,json}`, `--tolerance <decimal>`, `--strict`, `--input-format`, `--apply-scale`, `-o/--output` |
+| `ratios <source>` | Compute liquidity, leverage, profitability, and cash-flow ratios | `--format {text,json,csv}`, `--input-format`, `--apply-scale`, `-o/--output` |
+| `growth <source>` | Compute chronological YoY/QoQ period-over-period growth rates | `--format {text,json,csv}`, `--input-format`, `--apply-scale`, `-o/--output` |
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+Pass `-` as `<source>` to read HTML or Markdown from `stdin`.
 
----
+### Exit Codes
+
+- `0`: Extraction succeeded or all required audit checks passed.
+- `1`: One or more accounting-identity checks or error anomalies failed (or warnings present with `--strict`).
+- `2`: Invalid CLI usage, unreadable file, or no financial tables detected.
+
+## Python API
+
+```python
+from decimal import Decimal
+from fin_table_check import AuditConfig, audit_tables, export_report_json, parse_file
+
+tables = parse_file("filing_10k.html")
+report = audit_tables(tables, source="filing_10k.html", config=AuditConfig(tolerance=Decimal("1")))
+
+print(report.passed, report.summary.checks_passed, "/", report.summary.checks_total)
+print(export_report_json(report))
+```
+
+## Development and Testing
+
+```bash
+ruff format --check src tests
+ruff check src tests
+pytest -q
+python -m fin_table_check --help
+```
 
 ## License
 
-Commercial License. See [LICENSE](LICENSE) for details.
-
----
-
-<p align="center"><i>Financial Statements Corpus 10k -- Enterprise Financial Analytics v1.0.0</i></p>
+MIT License. See [LICENSE](LICENSE).
